@@ -41,12 +41,13 @@ endif()
 
 option(CUDA_USE_STATIC_CUDA_RUNTIME OFF)
 set(CMAKE_BUILD_TYPE Debug)
+option(ENABLE_TRT_DETECT "Build TensorRT-based detect/detect_fly modules" OFF)
 
 add_subdirectory(utils)
 include_directories(${PROJECT_SOURCE_DIR}/utils/include)
 
 find_package(CUDAToolkit QUIET)
-if(CUDAToolkit_FOUND)
+if(CUDAToolkit_FOUND AND ENABLE_TRT_DETECT)
     if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES OR CMAKE_CUDA_ARCHITECTURES STREQUAL "" OR CMAKE_CUDA_ARCHITECTURES STREQUAL "all-major")
         # CMake 3.22 with some NVCC versions does not handle "all-major" reliably.
         set(CMAKE_CUDA_ARCHITECTURES "75" CACHE STRING "CUDA architectures" FORCE)
@@ -101,7 +102,11 @@ if(CUDAToolkit_FOUND)
         message(WARNING "Skip detect/detect_fly: TensorRT libraries not found.")
     endif()
 else()
-    message(WARNING "Skip detect/detect_fly: CUDA toolkit not found.")
+    if(NOT ENABLE_TRT_DETECT)
+        message(STATUS "Skip detect/detect_fly: ENABLE_TRT_DETECT=OFF.")
+    else()
+        message(WARNING "Skip detect/detect_fly: CUDA toolkit not found.")
+    endif()
 endif()
 
 set(RADAR_RESOLVE "radar_resolve")

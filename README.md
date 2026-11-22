@@ -5,7 +5,7 @@
 ```text
 MonocularCameraRecognition/
 ├── src/
-│   ├── hik_camera_ros2_driver/   # 海康相机驱动（从 MonocularCalibration_ROS2 复制）
+│   ├── hik_camera_ros2_driver/   # 海康相机驱动
 │   ├── tdt_vision/
 │   └── interface/
 │       ├── camera_interface/
@@ -13,8 +13,8 @@ MonocularCameraRecognition/
 │       └── gimbal_interface/
 ├── config/
 ├── model/
-├── MonocularCalibration_ROS2/    # 对照用原目录（不参与编译）
-└── T-DT_Radar/                   # 对照用原目录（不参与编译）
+├── MonocularCalibration_ROS2/
+└── T-DT_Radar/
 ```
 
 ## 编译与开发
@@ -50,3 +50,7 @@ source install/setup.bash
 ros2 launch hik_camera_ros2_driver hik_camera_launch.py \
   params_file:=/home/robot/MonocularCameraRecognition/src/hik_camera_ros2_driver/config/camera_params_tdt.yaml
 ```
+
+## 依赖状态说明
+
+- 当前工作区不包含 TensorRT 本地依赖，`tdt_vision` 的 TensorRT 检测模块默认关闭（`ENABLE_TRT_DETECT=OFF`）。
