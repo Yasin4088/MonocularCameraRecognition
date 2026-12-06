@@ -1,8 +1,7 @@
 .vscode/
+.cursor/
 __pycache__/
 .pytest_cache/
 build/
 install/
 log/
-monocular_radar/
-MonocularCalibration_ROS2/

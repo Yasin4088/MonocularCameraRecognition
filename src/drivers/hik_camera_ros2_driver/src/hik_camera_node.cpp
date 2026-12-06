@@ -2,6 +2,8 @@
 
 #include <stdexcept>
 
+#include "camera_intrinsics.hpp"
+
 namespace hik_camera_ros2_driver
 {
 
@@ -199,11 +201,24 @@ void HikCameraRos2DriverNode::startCamera()
     throw std::runtime_error("Unable to start capture on the Hikrobot camera.");
   }
 
-  // Load camera info
+  const auto intrinsics_file = this->declare_parameter("intrinsics_file", std::string{});
+  const auto camera_info_url = this->declare_parameter(
+    "camera_info_url", "package://hik_camera_ros2_driver/config/camera_info.yaml");
+  if (!intrinsics_file.empty()) {
+    try {
+      camera_info_msg_ = read_camera_intrinsics(intrinsics_file);
+      RCLCPP_INFO(this->get_logger(), "Loaded camera intrinsics from %s", intrinsics_file.c_str());
+    } catch (const std::exception & error) {
+      RCLCPP_WARN(
+        this->get_logger(), "Publishing uncalibrated CameraInfo: cannot load %s: %s",
+        intrinsics_file.c_str(), error.what());
+    }
+    return;
+  }
+
+  // Keep the ROS calibration manager for callers that explicitly use the legacy workflow.
   camera_info_manager_ =
     std::make_unique<camera_info_manager::CameraInfoManager>(this, camera_name_);
-  auto camera_info_url = this->declare_parameter(
-    "camera_info_url", "package://hik_camera_ros2_driver/config/camera_info.yaml");
   if (camera_info_manager_->validateURL(camera_info_url)) {
     camera_info_manager_->loadCameraInfo(camera_info_url);
     camera_info_msg_ = camera_info_manager_->getCameraInfo();

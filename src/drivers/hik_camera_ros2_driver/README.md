@@ -23,7 +23,7 @@ None.
 - `<camera_topic>` (sensor_msgs/msg/Image)
   - The image data captured by the Hikvision camera.
 
-- `<camera_topic>/camera_info` (sensor_msgs/msg/CameraInfo)
+- `camera_info` in the same namespace as `<camera_topic>` (sensor_msgs/msg/CameraInfo)
   - Camera calibration information.
 
 ### Parameters
@@ -52,8 +52,11 @@ None.
 - `camera_topic` (string, default: `<camera_name>/image`)
   - The topic name for publishing image and info data.
 
+- `intrinsics_file` (string, default: empty at node level)
+  - An OpenCV YAML file containing `image_width`, `image_height`, `camera_matrix`, and `dist_coeffs`. The demo and standalone launch files default to the repository's `config/camera_params.yaml` when run from the repository root.
+
 - `camera_info_url` (string, default: `package://hik_camera_ros2_driver/config/camera_info.yaml`)
-  - The URL for the camera calibration information file.
+  - Legacy ROS calibration file URL, used only when `intrinsics_file` is empty.
 
 ## 2. 使用
 
@@ -102,12 +105,11 @@ colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
 ### 2.3 运行
 
 ```bash
-cd /home/robot/Hikcamera_calibration/MonocularCalibration_ROS2
-# 检测相机是否正常连接
+# 从 MonocularCameraRecognition 仓库根目录执行，内参取自 config/camera_params.yaml
 ros2 launch hik_camera_ros2_driver hik_camera_launch.py
-# 标定
-ros2 launch hik_camera_ros2_driver cam_calibration.launch.py
 ```
+
+已有内参时直接更新仓库根目录的配置即可；`cam_calibration.launch.py` 仅保留给旧的独立标定流程。
 
 ## 3. ToDoList
 

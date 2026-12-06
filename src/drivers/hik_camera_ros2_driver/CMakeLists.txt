@@ -14,6 +14,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(ament_cmake_auto REQUIRED)
 ament_auto_find_build_dependencies()
+find_package(OpenCV REQUIRED COMPONENTS core)
 
 ament_auto_add_library(${PROJECT_NAME} SHARED
   DIRECTORY src
@@ -34,6 +35,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC "${MVS_INCLUDE_DIR}")
 target_link_directories(${PROJECT_NAME} PUBLIC "${MVS_LIB_DIR}")
 
 target_link_libraries(${PROJECT_NAME}
+  opencv_core
   FormatConversion
   MediaProcess
   MvCameraControl
@@ -51,6 +53,14 @@ rclcpp_components_register_node(${PROJECT_NAME}
 )
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(camera_intrinsics_test test/test_camera_intrinsics.cpp src/camera_intrinsics.cpp)
+  if(TARGET camera_intrinsics_test)
+    target_include_directories(camera_intrinsics_test PRIVATE src)
+    ament_target_dependencies(camera_intrinsics_test sensor_msgs)
+    target_link_libraries(camera_intrinsics_test opencv_core)
+  endif()
+
   find_package(ament_lint_auto REQUIRED)
   list(APPEND AMENT_LINT_AUTO_EXCLUDE
     ament_cmake_copyright

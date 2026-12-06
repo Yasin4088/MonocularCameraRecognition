@@ -5,12 +5,14 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
     # Get the package directory
     bringup_dir = get_package_share_directory("hik_camera_ros2_driver")
     params_file = LaunchConfiguration("params_file")
+    intrinsics_file = LaunchConfiguration("intrinsics_file")
     log_level = LaunchConfiguration("log_level")
 
     # Create the launch configuration variables
@@ -24,7 +26,12 @@ def generate_launch_description():
     declare_params_file_cmd = DeclareLaunchArgument(
         "params_file",
         default_value=os.path.join(bringup_dir, "config", "camera_params.yaml"),
-        description="The joystick configuration file path",
+        description="ROS 2 driver acquisition parameters",
+    )
+    declare_intrinsics_file_cmd = DeclareLaunchArgument(
+        "intrinsics_file",
+        default_value=os.path.join(os.getcwd(), "config", "camera_params.yaml"),
+        description="OpenCV intrinsics YAML; empty uses the legacy camera_info_url",
     )
 
     declare_log_level_cmd = DeclareLaunchArgument(
@@ -35,7 +42,9 @@ def generate_launch_description():
         name="hik_camera_ros2_driver",
         package="hik_camera_ros2_driver",
         executable="hik_camera_ros2_driver_node",
-        parameters=[params_file],
+        parameters=[params_file, {
+            "intrinsics_file": ParameterValue(intrinsics_file, value_type=str),
+        }],
         arguments=["--ros-args", "--log-level", log_level],
         output="screen",
     )
@@ -49,6 +58,7 @@ def generate_launch_description():
 
     # Declare the launch arguments
     ld.add_action(declare_params_file_cmd)
+    ld.add_action(declare_intrinsics_file_cmd)
     ld.add_action(declare_log_level_cmd)
 
     # Add the actions to launch the nodes

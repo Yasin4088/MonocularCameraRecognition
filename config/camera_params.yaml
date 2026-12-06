@@ -18,3 +18,19 @@ dist_coeffs:
    data: [
             -0.16938767513087169, 0.14338144698893149, 0.0000000000000000, 0.0000000000000000, 0.14482728287839153
         ]
+
+camera_driver:
+   camera_type: 1  # 0: GigE，1: USB
+   device_index: 0
+   pixel_format: "BayerRG8"
+   use_sensor_data_qos: true
+   camera_name: "camera"
+   frame_id: "camera1_optical_frame"
+
+   acquisition_frame_rate: 10.0  # Hz
+   exposure_time: 15000          # µs，整数；15000 = 15 ms
+   gain: 6.0                     # dB
+
+   trigger_mode: 0  # 0: 自由运行，1: 触发
+   trigger_source: 2
+   trigger_activation: 0
