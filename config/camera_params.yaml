@@ -1,5 +1,7 @@
 %YAML 1.2
 ---
+image_width: 4024
+image_height: 3036
 camera_matrix:
    rows: 3
    cols: 3
