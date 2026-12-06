@@ -42,6 +42,7 @@ class MonocularMapNode(Node):
             "region_height_m": 0.0,
             "intrinsics_file": "config/camera_params.yaml",
             "extrinsics_file": "",
+            "extrinsics_frame": "bottom_right",
             "enable_map_projection": False,
             "ground_z_m": 0.0,
             "car_input_size": 1280,
@@ -80,8 +81,13 @@ class MonocularMapNode(Node):
                 extrinsics = param("extrinsics_file")
                 if self.region is None or not extrinsics:
                     raise ValueError("Set region_width_m, region_height_m and extrinsics_file")
-                self.projector = GroundProjector.load(param("intrinsics_file"), extrinsics,
-                                                      param("ground_z_m"))
+                frame = param("extrinsics_frame")
+                if frame not in ("bottom_right", "bottom_left"):
+                    raise ValueError("extrinsics_frame must be bottom_right or bottom_left")
+                self.projector = GroundProjector.load(
+                    param("intrinsics_file"), extrinsics, param("ground_z_m"),
+                    legacy_region_width_m=self.region.width_m if frame == "bottom_left" else None,
+                )
             except (OSError, ValueError, cv2.error, SystemError) as error:
                 self.projection_status = "Map projection unavailable: check region and calibration"
                 self.get_logger().error(f"{self.projection_status}: {error}")

@@ -27,11 +27,9 @@ ros2 run rqt_image_view rqt_image_view
 
 ## 调试场地定位展示
 
-1. 在平坦地面划定矩形区域，量出两条边，单位用米。选底图左下角为 `(0, 0)`，沿底图右侧方向为 `+X`，沿底图上侧方向为 `+Y`。
-2. 固定相机，用实际图像分辨率对应的内参，以及本地区域内至少四个非共线地面控制点和对应的原始图像像素，用 OpenCV `solvePnP` 求世界到相机的外参。内参文件使用 `camera_matrix`、`dist_coeffs`、`image_width`、`image_height`。用 OpenCV `FileStorage` 将实测外参写入自建 YAML 文件：`world_rvec` 和 `world_tvec` 各为 `3 × 1` 矩阵，平移单位为米，标定地面默认 `Z=0`。
-3. 传入实际区宽、区高和标定文件。以下尺寸和路径仅为示例：
+1. 在调试场地划定矩形区域，量出两条边，单位用米。以底图右下角为 `(0, 0)`，向左为 `+X`，向上为 `+Y`。左下角为 `(区宽, 0)`，右上角为 `(0, 区高)`。
 
-[`config/out_matrix.yaml`](config/out_matrix.yaml) 保留旧外参供参考。可以复制它作为格式模板，但要用调试场地的实测值替换两个矩阵；启动时把新的文件传给 `extrinsics_file`。
+2. 固定相机，用[相机标定仓库](https://github.com/Yasin4088/Hikcamera_calibration.git)标定相机内参与外参，写入`config/camera_params.yaml`与`config/out_matrix.yaml`。
 
 ```bash
 ros2 launch monocular_map rm2027.launch.py device:=cuda \

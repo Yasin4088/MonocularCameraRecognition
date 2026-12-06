@@ -215,6 +215,8 @@ def _read_matrices(path, names, read_size=False):
 
 
 class GroundProjector:
+    """Project to a right-handed world with +Z pointing into the ground."""
+
     def __init__(self, camera_matrix, distortion, rvec, tvec, image_size, ground_z):
         if camera_matrix.shape != (3, 3) or min(camera_matrix[0, 0], camera_matrix[1, 1]) <= 0:
             raise ValueError("Invalid 3x3 camera_matrix")
@@ -227,23 +229,29 @@ class GroundProjector:
         self.center = -(self.camera_to_world @ tvec.ravel())
         self.image_size = image_size
         self.ground_z = ground_z
-        if not math.isfinite(ground_z) or self.center[2] <= ground_z:
+        if not math.isfinite(ground_z) or self.center[2] >= ground_z:
             raise ValueError(
                 f"Camera center Z={self.center[2]:.3f} m is not above ground Z={ground_z:.3f} m; "
-                "check the extrinsics and local world axes"
+                "check the extrinsics frame (+Z points down in the bottom-right frame)"
             )
 
     @classmethod
-    def load(cls, intrinsics, extrinsics, ground_z=0.0):
+    def load(cls, intrinsics, extrinsics, ground_z=0.0, *, legacy_region_width_m=None):
         k, d, size = _read_matrices(intrinsics, ("camera_matrix", "dist_coeffs"), read_size=True)
         r, t = _read_matrices(extrinsics, ("world_rvec", "world_tvec"))
+        if legacy_region_width_m is not None:
+            # Convert X_old = width - X, Y_old = Y, Z_old = -Z before applying the old pose.
+            legacy_rotation, _ = cv2.Rodrigues(r.astype(np.float64).reshape(3, 1))
+            r, _ = cv2.Rodrigues(legacy_rotation @ np.diag([-1.0, 1.0, -1.0]))
+            t = t.reshape(3) + legacy_rotation[:, 0] * legacy_region_width_m
+            ground_z = -ground_z
         return cls(k, d, r, t, size, ground_z)
 
     def project(self, uv):
         image_point = np.asarray(uv, dtype=np.float64).reshape(1, 1, 2)
         x, y = cv2.undistortPoints(image_point, self.camera_matrix, self.distortion)[0, 0]
         ray = self.camera_to_world @ [x, y, 1.0]
-        if not np.isfinite(ray).all() or ray[2] >= -1e-8:
+        if not np.isfinite(ray).all() or ray[2] <= 1e-8:
             return None
         world = self.center + ray * ((self.ground_z - self.center[2]) / ray[2])
         return tuple(world[:2]) if np.isfinite(world).all() else None
@@ -251,7 +259,7 @@ class GroundProjector:
 
 @dataclass(frozen=True)
 class DemoRegion:
-    """Local rectangle in meters: origin bottom left, X right, Y up on the map."""
+    """Local rectangle in meters: origin bottom right, X left, Y up on the map."""
 
     width_m: float
     height_m: float
@@ -265,7 +273,7 @@ class DemoRegion:
         if not (0 <= x <= self.width_m and 0 <= y <= self.height_m):
             return None
         height, width = image_shape[:2]
-        return (round((x / self.width_m) * (width - 1)),
+        return (round((1 - x / self.width_m) * (width - 1)),
                 round((1 - y / self.height_m) * (height - 1)))
 
     def blank_map(self):

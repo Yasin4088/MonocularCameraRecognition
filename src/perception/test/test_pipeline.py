@@ -108,8 +108,8 @@ def test_vehicle_detector_keeps_unclassified_vehicles_and_crops_in_order(monkeyp
 def test_ground_projection_inverts_distorted_image_and_pose():
     k = np.array([[550, 0, 320], [0, 550, 240], [0, 0, 1]], dtype=np.float64)
     d = np.array([-0.15, 0.12, 0, 0, 0], dtype=np.float64)
-    rvec = np.array([np.pi, 0.0, 0.0])
-    center = np.array([8.0, 5.0, 4.0])
+    rvec = np.array([0.0, 0.0, np.pi])
+    center = np.array([8.0, 5.0, -4.0])
     r, _ = cv2.Rodrigues(rvec)
     t = -(r @ center)
     target = np.array([[9.0, 6.0, 0.0]])
@@ -117,19 +117,52 @@ def test_ground_projection_inverts_distorted_image_and_pose():
 
     projector = GroundProjector(k, d, rvec, t, (640, 480), ground_z=0.0)
     assert projector.project(uv.reshape(2)) == pytest.approx((9.0, 6.0), abs=1e-5)
-    assert GroundProjector(k, d, np.zeros(3), -center, (640, 480), 0.0).project((320, 240)) is None
+    away_rvec = np.array([np.pi, 0.0, 0.0])
+    away_rotation, _ = cv2.Rodrigues(away_rvec)
+    away = GroundProjector(k, d, away_rvec, -(away_rotation @ center), (640, 480), 0.0)
+    assert away.project((320, 240)) is None
     with pytest.raises(ValueError, match="not above"):
-        GroundProjector(k, d, rvec, t, (640, 480), ground_z=5.0)
+        GroundProjector(k, d, rvec, t, (640, 480), ground_z=-5.0)
+
+
+def test_legacy_extrinsics_project_to_new_coordinates_with_ground_offset(tmp_path):
+    k = np.array([[200, 0, 320], [0, 200, 240], [0, 0, 1]], dtype=float)
+    d = np.array([-0.15, 0.12, 0, 0, 0], dtype=float)
+    rvec = np.array([np.pi - 0.2, 0.15, 0.12])
+    rotation, _ = cv2.Rodrigues(rvec)
+    tvec = -(rotation @ [3.0, 2.0, 4.5])
+    intrinsics = tmp_path / "intrinsics.yaml"
+    extrinsics = tmp_path / "extrinsics.yaml"
+
+    fs = cv2.FileStorage(str(intrinsics), cv2.FILE_STORAGE_WRITE)
+    for key, value in (("camera_matrix", k), ("dist_coeffs", d),
+                       ("image_width", 640), ("image_height", 480)):
+        fs.write(key, value)
+    fs.release()
+    fs = cv2.FileStorage(str(extrinsics), cv2.FILE_STORAGE_WRITE)
+    fs.write("world_rvec", rvec)
+    fs.write("world_tvec", tvec)
+    fs.release()
+
+    with pytest.raises(ValueError, match="not above"):
+        GroundProjector.load(intrinsics, extrinsics, ground_z=0.5)
+
+    projector = GroundProjector.load(intrinsics, extrinsics, ground_z=0.5, legacy_region_width_m=6)
+    uv, _ = cv2.projectPoints(np.array([[4.0, 3.0, 0.5]]), rvec, tvec, k, d)
+    xy = projector.project(uv.reshape(2))
+    assert xy == pytest.approx((2.0, 3.0), abs=1e-5)
+    assert DemoRegion(6, 4).pixel(xy, (121, 181, 3)) == (120, 30)
 
 
 def test_local_map_axes_match_measured_region():
     region = DemoRegion(12, 6)
     shape = (121, 241, 3)
-    assert region.pixel((0, 0), shape) == (0, 120)
-    assert region.pixel((12, 6), shape) == (240, 0)
-    assert region.pixel((0, 6), shape) == (0, 0)
-    assert region.pixel((12, 0), shape) == (240, 120)
+    assert region.pixel((0, 0), shape) == (240, 120)
+    assert region.pixel((12, 6), shape) == (0, 0)
+    assert region.pixel((0, 6), shape) == (240, 0)
+    assert region.pixel((12, 0), shape) == (0, 120)
     assert region.pixel((-0.01, 0), shape) is None
+    assert region.pixel((12.01, 0), shape) is None
     assert region.pixel((0, 6.01), shape) is None
     assert region.pixel((float("nan"), 1), shape) is None
     assert region.blank_map().shape == (480, 960, 3)
@@ -142,13 +175,17 @@ def test_local_map_rejects_invalid_size(width, height):
         DemoRegion(width, height)
 
 
-@pytest.mark.parametrize("xy,expected_pixel", [((2, 1), (60, 90)), ((4, 3), (120, 30))])
+@pytest.mark.parametrize("xy,expected_pixel", [((2, 1), (120, 90)), ((4, 3), (60, 30))])
 def test_calibrated_detections_mark_known_ground_points(xy, expected_pixel, monkeypatch):
     k = np.array([[200, 0, 320], [0, 200, 240], [0, 0, 1]], dtype=float)
     distortion = np.zeros(5)
-    rvec = np.array([np.pi, 0.0, 0.0])
-    tvec = np.array([-3.0, 2.0, 4.0])
-    projector = GroundProjector(k, distortion, rvec, tvec, (640, 480), 0.0)
+    rvec = np.array([0.0, 0.0, np.pi])
+    tvec = np.array([3.0, 2.0, 4.0])
+    control_points = np.array([[0, 0, 0], [6, 0, 0], [0, 4, 0], [6, 4, 0]], dtype=float)
+    controls_uv, _ = cv2.projectPoints(control_points, rvec, tvec, k, distortion)
+    solved, calibrated_r, calibrated_t = cv2.solvePnP(control_points, controls_uv, k, distortion)
+    assert solved
+    projector = GroundProjector(k, distortion, calibrated_r, calibrated_t, (640, 480), 0.0)
     uv, _ = cv2.projectPoints(np.array([[*xy, 0.0]]), rvec, tvec, k, distortion)
     u, v = map(round, uv.ravel())
     vehicle = Vehicle(Box(u - 15, v - 20, u + 15, v, 0.9), "red", 3)
@@ -188,6 +225,6 @@ def test_map_draws_valid_locations_even_when_team_is_unknown(own_team):
     positions = locate_vehicles(vehicles, (300, 400, 3), FixtureProjector())
     counts = draw_markers(blank, positions, own_team, region)
     assert counts == {"red": 1, "blue": 1, "unknown": 1}
-    assert blank[80, 80].tolist() == [50, 50, 255]
-    assert blank[100, 160].tolist() == [255, 150, 30]
-    assert blank[68, 230].tolist() == [180, 180, 180]
+    assert blank[80, 160].tolist() == [50, 50, 255]
+    assert blank[100, 80].tolist() == [255, 150, 30]
+    assert blank[68, 10].tolist() == [180, 180, 180]

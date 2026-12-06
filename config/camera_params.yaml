@@ -27,7 +27,7 @@ camera_driver:
    camera_name: "camera"
    frame_id: "camera1_optical_frame"
 
-   acquisition_frame_rate: 10.0  # Hz
+   acquisition_frame_rate: 25.0  # Hz
    exposure_time: 15000          # µs，整数；15000 = 15 ms
    gain: 6.0                     # dB
 
