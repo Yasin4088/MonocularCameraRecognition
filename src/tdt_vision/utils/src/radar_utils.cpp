@@ -40,19 +40,6 @@ namespace tdt_radar
         points_map["Self_Fortress"]     ->Height=0.15;
         points_map["Enemy_Fortress"]     ->Height=0.15;
     }
-    void parser::Change_Matrix()
-    {
-        cv::FileStorage fs;
-        fs.open("./config/out_matrix.yaml", cv::FileStorage::READ);
-        fs["world_tvec"] >> this->world_tvec;
-        fs["world_rvec"] >> this->world_rvec;
-        fs.release();
-
-        for(auto &points:points_map)
-        {
-            points.second->Update();
-        }
-    }
     void parser::draw_ui(cv::Mat &img)
     {
         for(auto &points:points_map)
@@ -172,13 +159,5 @@ namespace tdt_radar
         } else {
             return 0;
         }
-    }
-    void Parser_Points::Update() {
-        cv::FileStorage fs;
-        fs.open("./config/out_matrix.yaml", cv::FileStorage::READ);
-        fs["world_tvec"] >> this->world_tvec;
-        fs["world_rvec"] >> this->world_rvec;
-        fs.release();
-        World2Camera();
     }
 }

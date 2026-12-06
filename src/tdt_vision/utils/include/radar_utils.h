@@ -12,7 +12,6 @@ namespace tdt_radar
     public:
         Parser_Points(const std::string &points_name);
         float return_height(cv::Point2f &input_point);
-        void Update();
         void World2Camera();
         std::vector<cv::Point3f> ReadPoints(const std::string &points_name);
         std::vector<cv::Point> Float2Int(std::vector<cv::Point2f> &FloatPoint);
@@ -29,7 +28,6 @@ namespace tdt_radar
     {
     public:
         parser();
-        void Change_Matrix();
         cv::Point2f parse(cv::Point2f &input_point);
         void draw_ui(cv::Mat &img);
         float get_height(cv::Point2f &input_point);

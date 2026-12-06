@@ -10,8 +10,6 @@ include_directories(
     "detect/include"
     "detect_fly/include"
     "resolve/include"
-    "calibrate/include"
-    "calibrate_fly/include"
     "camera/include"
     "record/include"
 )
@@ -121,32 +119,6 @@ target_link_libraries(${RADAR_RESOLVE}
 rclcpp_components_register_node(${RADAR_RESOLVE}
     PLUGIN "tdt_radar::Resolve"
     EXECUTABLE ${RADAR_RESOLVE}_node
-)
-
-set(RADAR_CALIBRATE "radar_calibrate")
-file(GLOB_RECURSE RADAR_CALIBRATE_SRCS "calibrate/src/*.cpp")
-ament_auto_add_library(${RADAR_CALIBRATE} SHARED
-    ${RADAR_CALIBRATE_SRCS}
-)
-target_link_libraries(${RADAR_CALIBRATE}
-    utils
-)
-rclcpp_components_register_node(${RADAR_CALIBRATE}
-    PLUGIN "tdt_radar::Calibrate"
-    EXECUTABLE ${RADAR_CALIBRATE}_node
-)
-
-set(RADAR_CALIBRATE_FLY "radar_calibrate_fly")
-file(GLOB_RECURSE RADAR_CALIBRATE_FLY_SRCS "calibrate_fly/src/*.cpp")
-ament_auto_add_library(${RADAR_CALIBRATE_FLY} SHARED
-    ${RADAR_CALIBRATE_FLY_SRCS}
-)
-target_link_libraries(${RADAR_CALIBRATE_FLY}
-    utils
-)
-rclcpp_components_register_node(${RADAR_CALIBRATE_FLY}
-    PLUGIN "tdt_radar::CalibrateFly"
-    EXECUTABLE ${RADAR_CALIBRATE_FLY}_node
 )
 
 set(RADAR_RECORD_NODE "radar_record") # radar_record节点名称

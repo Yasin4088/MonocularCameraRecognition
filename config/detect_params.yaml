@@ -1,4 +1,4 @@
-%YAML:1.0
+%YAML 1.2
 ---
 yolo_path: "model/TensorRT/yolo.engine"
 armor_path: "model/TensorRT/armor_yolo.engine"

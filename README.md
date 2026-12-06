@@ -12,9 +12,7 @@ MonocularCameraRecognition/
 │       ├── vision_interface/
 │       └── gimbal_interface/
 ├── config/
-├── model/
-├── MonocularCalibration_ROS2/
-└── T-DT_Radar/
+└── model/
 ```
 
 ## 编译与开发
@@ -35,6 +33,14 @@ MonocularCameraRecognition/
 3. 启动视觉相关节点
 
 视觉 launch 文件位于 `src/tdt_vision/launch/`，按需运行对应 launch。
+
+## 相机外参
+
+外参在独立的标定程序中计算。本项目只读取 `config/out_matrix.yaml`，不会重新标定或覆盖该文件。
+
+完成标定后，手动更新 `world_rvec`（旋转向量）和 `world_tvec`（平移向量）的 `data`，
+保留两个 `3 × 1` 双精度矩阵的结构。这两个向量表示从场地坐标系到相机坐标系的变换。
+从项目根目录启动视觉节点；文件修改后，重启视觉节点载入新外参。
 
 ## 海康相机驱动
 
