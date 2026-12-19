@@ -1,58 +1,83 @@
 # MonocularCameraRecognition
 
-用于 RoboMaster 雷达完整形态功能展示中的[模拟雷达识别](docs/功能展示细则.png)：在队伍自定的调试场地区域内，检测移动、旋转的机器人并在区域地图上标出位置。
+运行流程：
 
+1. 从海康相机、已有 ROS 2 图像话题或 rosbag 获取图像。
+2. 依次用 `RM2025.onnx` 找车、`armor_yolo.onnx` 找装甲板、`classify.onnx` 细分装甲类别；根据装甲区域颜色判断红蓝。
+3. 启用地图投影后，用车框底边中心近似接地点，将该像素对应的视线与地平面求交，得到场地坐标 `(X, Y)`。
+4. 发布识别画面和本地地图，供 `rqt_image_view` 查看。
 
-## 编译与 GPU 相机预览
+### 场地与标定
+
+1. 划定矩形区域，实测宽、高（米）。以底图右下角对应的场地角点为原点：`+X` 沿地面朝底图上方，`+Y` 沿地面向左，`+Z` 竖直向上，构成右手系。当地图地面为 `Z=0` 时，相机中心的 `Z` 大于零。
+2. 固定相机，用[相机标定仓库](https://github.com/Yasin4088/Hikcamera_calibration.git)获取内参和外参，分别更新上述两个文件。
+
+## 编译
+
+编译使用 ROS 2 Humble 和海康 MVS SDK，推理使用 ONNX Runtime。
 
 ```bash
+cd /home/robot/MonocularCameraRecognition
 source /opt/ros/humble/setup.bash
-colcon --log-base log/demo build --build-base build/demo --install-base install/demo --symlink-install
-source install/demo/setup.bash
-ros2 launch monocular_map rm2027.launch.py device:=cuda team_color:=red
+colcon build --symlink-install
 ```
-另开终端，从同一目录加载环境并打开查看器：
+
+## 运行
+
+在每个新终端先加载环境：
 
 ```bash
+cd /home/robot/MonocularCameraRecognition
 source /opt/ros/humble/setup.bash
-source install/demo/setup.bash
+source install/setup.bash
+```
+
+### 地图定位
+
+将 `region_width_m` 换成底图水平宽度（沿世界 `+Y`），将 `region_height_m` 换成底图竖直高度（沿世界 `+X`），单位均为米：
+
+```bash
+ros2 launch monocular_map rm2027.launch.py device:=auto \
+  enable_map_projection:=true region_width_m:=8.0 region_height_m:=5.0 \
+  extrinsics_file:="$PWD/config/out_matrix.yaml"
+```
+
+使用自定义底图时追加 `map_file:=/path/to/demo_map.png`。用 `ros2 launch monocular_map rm2027.launch.py --show-args` 可查看所有参数。
+
+## 查看结果
+
+另开终端执行：
+
+```bash
 ros2 run rqt_image_view rqt_image_view
 ```
 
-在 `/monocular/camera_view` 查看检测框、类别、阵营和框底部的定位采样点。完成下面的标定并启用投影后，相机图像会标上有效的 `(X, Y) m`，`/monocular/map_view` 则显示区域内的位置点。
-默认的原始图像和相机信息话题分别为 `/monocular/image` 和 `/monocular/camera_info`。
-已有驱动或用 rosbag 回放时，追加`start_camera:=false image_topic:=/相机图像话题`，避免重复打开同一台相机。
-回放使用不同标定时，用 `intrinsics_file` 指向对应的内参文件。
-可用 `ros2 launch monocular_map rm2027.launch.py --show-args` 查看模型路径、检测阈值及其他参数。
-
-## 调试场地定位展示
-
-1. 在调试场地划定矩形区域，量出两条边，单位用米。以底图右下角为 `(0, 0)`，向左为 `+X`，向上为 `+Y`。左下角为 `(区宽, 0)`，右上角为 `(0, 区高)`。
-
-2. 固定相机，用[相机标定仓库](https://github.com/Yasin4088/Hikcamera_calibration.git)标定相机内参与外参，写入`config/camera_params.yaml`与`config/out_matrix.yaml`。
-
-```bash
-ros2 launch monocular_map rm2027.launch.py device:=cuda \
-  enable_map_projection:=true region_width_m:=8.0 region_height_m:=5.0 \
-  extrinsics_file:=/path/to/demo_extrinsics.yaml
-```
-
-不传 `map_file` 会按区域比例生成底图；传 `map_file:=/path/to/demo_map.png` 可使用自己的俯视图，图像四边应与区域四边对齐，不留边、不镜像。没有有效标定或图像分辨率不匹配时，仍可预览检测，但不绘制位置；超出区域的点也不上图。
-
-演示前，用未参与标定的实测点检查地图轴向和定位误差，再用实际的步兵、重装和哨兵做移动与旋转回放或现场走测。位置用检测框底部采样点与地平面求交估计；遮挡或检测框变化会带来误差。
-
 ## 录制与回放
 
-录制新包和回放旧包的示例（回放时先停掉实时驱动）：
+实时运行时，用脚本录制 `/monocular/image` 和 `/monocular/camera_info`，按 `Ctrl+C` 停止：
 
 ```bash
-ros2 bag record -o lab_run01 /monocular/image /monocular/camera_info
-ros2 bag play old_bag --remap /camera1/image:=/monocular/image /camera1/camera_info:=/monocular/camera_info
+cd /home/robot/MonocularCameraRecognition
+python3 scripts/record_bag.py lab_run01
 ```
 
-## 验证
+脚本优先写入已挂载、可写的外置硬盘的 `bags/` 目录;没有挂载外置硬盘时，写入项目根目录的 `bags/`。如果外置盘已挂载但不能写入，脚本会报错，不会改写到系统盘。
+
+回放前先停止实时启动的节点，再用 `start_camera:=false` 启动识别，避免打开相机：
 
 ```bash
-colcon --log-base log/demo test --build-base build/demo --install-base install/demo --packages-select monocular_map
-colcon test-result --test-result-base build/demo/monocular_map --verbose
+cd /home/robot/MonocularCameraRecognition
+ros2 launch monocular_map rm2027.launch.py start_camera:=false
+```
+回放时使用脚本打印的包目录，并限制预读队列以减少内存占用：
+
+```bash
+cd /home/robot/MonocularCameraRecognition
+ros2 bag play "/media/robot/硬盘/bags/lab_run01" --read-ahead-queue-size 20
+```
+
+另开终端执行：
+
+```bash
+ros2 run rqt_image_view rqt_image_view
 ```

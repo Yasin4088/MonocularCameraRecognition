@@ -7,6 +7,7 @@ from monocular_map.pipeline import (
     Box,
     DemoRegion,
     GroundProjector,
+    LocatedVehicle,
     Vehicle,
     VehicleDetector,
     armor_team,
@@ -108,8 +109,8 @@ def test_vehicle_detector_keeps_unclassified_vehicles_and_crops_in_order(monkeyp
 def test_ground_projection_inverts_distorted_image_and_pose():
     k = np.array([[550, 0, 320], [0, 550, 240], [0, 0, 1]], dtype=np.float64)
     d = np.array([-0.15, 0.12, 0, 0, 0], dtype=np.float64)
-    rvec = np.array([0.0, 0.0, np.pi])
-    center = np.array([8.0, 5.0, -4.0])
+    rvec = np.array([np.pi, 0.0, 0.0])
+    center = np.array([8.0, 5.0, 4.0])
     r, _ = cv2.Rodrigues(rvec)
     t = -(r @ center)
     target = np.array([[9.0, 6.0, 0.0]])
@@ -117,20 +118,25 @@ def test_ground_projection_inverts_distorted_image_and_pose():
 
     projector = GroundProjector(k, d, rvec, t, (640, 480), ground_z=0.0)
     assert projector.project(uv.reshape(2)) == pytest.approx((9.0, 6.0), abs=1e-5)
-    away_rvec = np.array([np.pi, 0.0, 0.0])
-    away_rotation, _ = cv2.Rodrigues(away_rvec)
-    away = GroundProjector(k, d, away_rvec, -(away_rotation @ center), (640, 480), 0.0)
+    away = GroundProjector(k, d, np.zeros(3), -center, (640, 480), 0.0)
     assert away.project((320, 240)) is None
     with pytest.raises(ValueError, match="not above"):
-        GroundProjector(k, d, rvec, t, (640, 480), ground_z=-5.0)
+        GroundProjector(k, d, rvec, t, (640, 480), ground_z=5.0)
 
 
-def test_legacy_extrinsics_project_to_new_coordinates_with_ground_offset(tmp_path):
+@pytest.mark.parametrize("frame, calibration_center, calibration_point", [
+    (None, (3.0, 2.0, 4.5), (4.0, 3.5, 0.5)),
+    ("bottom_right_z_up", (3.0, 2.0, 4.5), (4.0, 3.5, 0.5)),
+    ("bottom_right", (2.0, 3.0, -4.5), (3.5, 4.0, -0.5)),
+    ("bottom_left", (4.0, 3.0, 4.5), (2.5, 4.0, 0.5)),
+])
+def test_extrinsics_frames_project_to_same_world_point(tmp_path, frame, calibration_center,
+                                                       calibration_point):
     k = np.array([[200, 0, 320], [0, 200, 240], [0, 0, 1]], dtype=float)
     d = np.array([-0.15, 0.12, 0, 0, 0], dtype=float)
-    rvec = np.array([np.pi - 0.2, 0.15, 0.12])
+    rvec = np.array([0.2 if frame == "bottom_right" else np.pi - 0.2, 0.15, 0.12])
     rotation, _ = cv2.Rodrigues(rvec)
-    tvec = -(rotation @ [3.0, 2.0, 4.5])
+    tvec = -(rotation @ calibration_center)
     intrinsics = tmp_path / "intrinsics.yaml"
     extrinsics = tmp_path / "extrinsics.yaml"
 
@@ -144,29 +150,62 @@ def test_legacy_extrinsics_project_to_new_coordinates_with_ground_offset(tmp_pat
     fs.write("world_tvec", tvec)
     fs.release()
 
-    with pytest.raises(ValueError, match="not above"):
-        GroundProjector.load(intrinsics, extrinsics, ground_z=0.5)
-
-    projector = GroundProjector.load(intrinsics, extrinsics, ground_z=0.5, legacy_region_width_m=6)
-    uv, _ = cv2.projectPoints(np.array([[4.0, 3.0, 0.5]]), rvec, tvec, k, d)
+    projector = GroundProjector.load(
+        intrinsics, extrinsics, ground_z=calibration_point[2], extrinsics_frame=frame,
+        legacy_region_width_m=6 if frame == "bottom_left" else None,
+    )
+    assert projector.center == pytest.approx((3.0, 2.0, 4.5))
+    assert projector.ground_z == 0.5
+    uv, _ = cv2.projectPoints(np.array([calibration_point]), rvec, tvec, k, d)
     xy = projector.project(uv.reshape(2))
-    assert xy == pytest.approx((2.0, 3.0), abs=1e-5)
-    assert DemoRegion(6, 4).pixel(xy, (121, 181, 3)) == (120, 30)
+    assert xy == pytest.approx((4.0, 3.5), abs=1e-5)
+    assert DemoRegion(6, 5).pixel(xy, (151, 181, 3)) == (75, 30)
 
 
 def test_local_map_axes_match_measured_region():
     region = DemoRegion(12, 6)
     shape = (121, 241, 3)
     assert region.pixel((0, 0), shape) == (240, 120)
-    assert region.pixel((12, 6), shape) == (0, 0)
-    assert region.pixel((0, 6), shape) == (240, 0)
-    assert region.pixel((12, 0), shape) == (0, 120)
+    assert region.pixel((6, 12), shape) == (0, 0)
+    assert region.pixel((6, 0), shape) == (240, 0)
+    assert region.pixel((0, 12), shape) == (0, 120)
     assert region.pixel((-0.01, 0), shape) is None
-    assert region.pixel((12.01, 0), shape) is None
-    assert region.pixel((0, 6.01), shape) is None
+    assert region.pixel((0, -0.01), shape) is None
+    assert region.pixel((6.01, 0), shape) is None
+    assert region.pixel((0, 12.01), shape) is None
     assert region.pixel((float("nan"), 1), shape) is None
     assert region.blank_map().shape == (480, 960, 3)
     assert DemoRegion(3, 6).blank_map().shape == (640, 320, 3)
+
+
+def test_generated_map_grid_and_markers_share_metric_scale():
+    region = DemoRegion(7, 8)
+    canvas = region.blank_map()
+    assert canvas.shape == (640, 560, 3)
+    # From the bottom-right, 5 m up and 4 m left are both 1 m grid crossings.
+    xy = (5.0, 4.0)
+    col, row = region.pixel(xy, canvas.shape)
+    assert (col, row) == (240, 240)
+    grid_color = [125, 157, 186]
+    assert canvas[row, col + 10].tolist() == grid_color
+    assert canvas[row + 10, col].tolist() == grid_color
+    assert canvas[row + 10, col + 10].tolist() == [177, 207, 229]
+    assert canvas[row + 80, col + 10].tolist() == grid_color
+    assert canvas[row + 10, col - 80].tolist() == grid_color
+
+    vehicle = Vehicle(Box(10, 10, 30, 30, 0.9), "red")
+    counts = draw_markers(canvas, [LocatedVehicle(vehicle, None, xy)], "both", region)
+    assert counts["red"] == 1
+    assert canvas[row, col].tolist() == [50, 50, 255]
+
+
+def test_generated_map_widens_grid_spacing_for_large_region():
+    region = DemoRegion(96, 64)
+    canvas = region.blank_map()
+    first_meter = region.pixel((0.0, 1.0), canvas.shape)[0]
+    first_tick = region.pixel((0.0, 6.0), canvas.shape)[0]
+    assert canvas[20, first_meter].tolist() == [177, 207, 229]
+    assert canvas[20, first_tick].tolist() == [125, 157, 186]
 
 
 @pytest.mark.parametrize("width,height", [(0, 5), (5, 0), (-1, 5), (5, float("inf"))])
@@ -175,13 +214,13 @@ def test_local_map_rejects_invalid_size(width, height):
         DemoRegion(width, height)
 
 
-@pytest.mark.parametrize("xy,expected_pixel", [((2, 1), (120, 90)), ((4, 3), (60, 30))])
+@pytest.mark.parametrize("xy,expected_pixel", [((1, 2), (120, 90)), ((3, 4), (60, 30))])
 def test_calibrated_detections_mark_known_ground_points(xy, expected_pixel, monkeypatch):
     k = np.array([[200, 0, 320], [0, 200, 240], [0, 0, 1]], dtype=float)
     distortion = np.zeros(5)
-    rvec = np.array([0.0, 0.0, np.pi])
-    tvec = np.array([3.0, 2.0, 4.0])
-    control_points = np.array([[0, 0, 0], [6, 0, 0], [0, 4, 0], [6, 4, 0]], dtype=float)
+    rvec = np.array([np.pi, 0.0, 0.0])
+    tvec = np.array([-2.0, 3.0, 4.0])
+    control_points = np.array([[0, 0, 0], [4, 0, 0], [0, 6, 0], [4, 6, 0]], dtype=float)
     controls_uv, _ = cv2.projectPoints(control_points, rvec, tvec, k, distortion)
     solved, calibrated_r, calibrated_t = cv2.solvePnP(control_points, controls_uv, k, distortion)
     assert solved
@@ -212,7 +251,7 @@ def test_map_draws_valid_locations_even_when_team_is_unknown(own_team):
 
     class FixtureProjector:
         def project(self, pixel):
-            return (pixel[0] / 20, pixel[1] / 40)
+            return (pixel[1] / 40, pixel[0] / 20)
 
     blank = np.zeros((121, 241, 3), dtype=np.uint8)
     vehicles = [

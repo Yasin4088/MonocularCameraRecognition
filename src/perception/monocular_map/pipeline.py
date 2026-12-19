@@ -8,6 +8,7 @@ import numpy as np
 
 
 TEAM_COLORS = {"red": (50, 50, 255), "blue": (255, 150, 30), "unknown": (180, 180, 180)}
+MAP_BACKGROUND_COLOR = (177, 207, 229)  # BGR, light tan (#E5CFB1)
 
 
 @dataclass(frozen=True)
@@ -215,51 +216,67 @@ def _read_matrices(path, names, read_size=False):
 
 
 class GroundProjector:
-    """Project to a right-handed world with +Z pointing into the ground."""
+    """Project to the bottom-right world frame: X map up, Y map left, Z vertically up."""
 
-    def __init__(self, camera_matrix, distortion, rvec, tvec, image_size, ground_z):
+    def __init__(self, camera_matrix, distortion, rvec, tvec, image_size, ground_z, *,
+                 extrinsics_frame=None, legacy_region_width_m=None):
         if camera_matrix.shape != (3, 3) or min(camera_matrix[0, 0], camera_matrix[1, 1]) <= 0:
             raise ValueError("Invalid 3x3 camera_matrix")
         if distortion.size not in (4, 5, 8, 12, 14) or rvec.size != 3 or tvec.size != 3:
             raise ValueError("Invalid OpenCV distortion, rotation or translation vector")
+        if extrinsics_frame is None:
+            extrinsics_frame = "bottom_left" if legacy_region_width_m is not None else "bottom_right_z_up"
+        if extrinsics_frame == "bottom_right_z_up":
+            world_from_calibration = np.eye(3)
+        elif extrinsics_frame == "bottom_right":
+            # Same origin: (X, Y, Z) = (Y_old, X_old, -Z_old).
+            world_from_calibration = np.array([[0, 1, 0], [1, 0, 0], [0, 0, -1]])
+            ground_z = -ground_z
+        elif extrinsics_frame == "bottom_left":
+            if (legacy_region_width_m is None or not math.isfinite(legacy_region_width_m)
+                    or legacy_region_width_m <= 0):
+                raise ValueError("bottom_left extrinsics require a finite, positive region width")
+            # (X, Y, Z) = (Y_old, width - X_old, Z_old).
+            world_from_calibration = np.array([[0, 1, 0], [-1, 0, 0], [0, 0, 1]])
+        else:
+            raise ValueError("extrinsics_frame must be bottom_right_z_up, bottom_right, or bottom_left")
+
         self.camera_matrix = camera_matrix.astype(np.float64)
         self.distortion = distortion.astype(np.float64)
         rotation, _ = cv2.Rodrigues(rvec.astype(np.float64).reshape(3, 1))
-        self.camera_to_world = rotation.T
-        self.center = -(self.camera_to_world @ tvec.ravel())
+        self.camera_to_map = world_from_calibration @ rotation.T
+        self.center = -(self.camera_to_map @ tvec.ravel())
+        if extrinsics_frame == "bottom_left":
+            self.center[1] += legacy_region_width_m
         self.image_size = image_size
         self.ground_z = ground_z
-        if not math.isfinite(ground_z) or self.center[2] >= ground_z:
+        if not math.isfinite(ground_z) or self.center[2] <= ground_z:
             raise ValueError(
-                f"Camera center Z={self.center[2]:.3f} m is not above ground Z={ground_z:.3f} m; "
-                "check the extrinsics frame (+Z points down in the bottom-right frame)"
+                f"Camera center Z={self.center[2]:.3f} m is not above ground Z={ground_z:.3f} m "
+                f"in map coordinates; check extrinsics_frame={extrinsics_frame} and ground_z_m"
             )
 
     @classmethod
-    def load(cls, intrinsics, extrinsics, ground_z=0.0, *, legacy_region_width_m=None):
+    def load(cls, intrinsics, extrinsics, ground_z=0.0, *,
+             extrinsics_frame=None, legacy_region_width_m=None):
         k, d, size = _read_matrices(intrinsics, ("camera_matrix", "dist_coeffs"), read_size=True)
         r, t = _read_matrices(extrinsics, ("world_rvec", "world_tvec"))
-        if legacy_region_width_m is not None:
-            # Convert X_old = width - X, Y_old = Y, Z_old = -Z before applying the old pose.
-            legacy_rotation, _ = cv2.Rodrigues(r.astype(np.float64).reshape(3, 1))
-            r, _ = cv2.Rodrigues(legacy_rotation @ np.diag([-1.0, 1.0, -1.0]))
-            t = t.reshape(3) + legacy_rotation[:, 0] * legacy_region_width_m
-            ground_z = -ground_z
-        return cls(k, d, r, t, size, ground_z)
+        return cls(k, d, r, t, size, ground_z, extrinsics_frame=extrinsics_frame,
+                   legacy_region_width_m=legacy_region_width_m)
 
     def project(self, uv):
         image_point = np.asarray(uv, dtype=np.float64).reshape(1, 1, 2)
         x, y = cv2.undistortPoints(image_point, self.camera_matrix, self.distortion)[0, 0]
-        ray = self.camera_to_world @ [x, y, 1.0]
-        if not np.isfinite(ray).all() or ray[2] <= 1e-8:
+        ray = self.camera_to_map @ [x, y, 1.0]
+        if not np.isfinite(ray).all() or ray[2] >= -1e-8:
             return None
-        world = self.center + ray * ((self.ground_z - self.center[2]) / ray[2])
-        return tuple(world[:2]) if np.isfinite(world).all() else None
+        point = self.center + ray * ((self.ground_z - self.center[2]) / ray[2])
+        return tuple(point[:2]) if np.isfinite(point).all() else None
 
 
 @dataclass(frozen=True)
 class DemoRegion:
-    """Local rectangle in meters: origin bottom right, X left, Y up on the map."""
+    """Local rectangle in meters: width along world Y, height along world X."""
 
     width_m: float
     height_m: float
@@ -270,11 +287,11 @@ class DemoRegion:
 
     def pixel(self, xy, image_shape):
         x, y = xy
-        if not (0 <= x <= self.width_m and 0 <= y <= self.height_m):
+        if not (0 <= x <= self.height_m and 0 <= y <= self.width_m):
             return None
         height, width = image_shape[:2]
-        return (round((1 - x / self.width_m) * (width - 1)),
-                round((1 - y / self.height_m) * (height - 1)))
+        return (round((1 - y / self.width_m) * (width - 1)),
+                round((1 - x / self.height_m) * (height - 1)))
 
     def blank_map(self):
         scale = max(self.width_m, self.height_m)
@@ -282,9 +299,44 @@ class DemoRegion:
         pixels = min(960 / ratio[0] if ratio[0] else math.inf,
                      640 / ratio[1] if ratio[1] else math.inf)
         width, height = (max(2, round(v * pixels)) for v in ratio)
-        canvas = np.full((height, width, 3), 32, dtype=np.uint8)
-        cv2.rectangle(canvas, (0, 0), (width - 1, height - 1), (110, 110, 110), 2)
+        canvas = np.full((height, width, 3), MAP_BACKGROUND_COLOR, dtype=np.uint8)
+        self._draw_grid(canvas)
         return canvas
+
+    def _draw_grid(self, canvas):
+        height, width = canvas.shape[:2]
+        # Use 1 m when there is room, or a coarser interval on larger maps.
+        step = max(1, math.ceil(56 * max(self.width_m / (width - 1), self.height_m / (height - 1))))
+        x_ticks = [(x, self.pixel((x, 0), canvas.shape)[1])
+                   for x in range(step, math.ceil(self.height_m), step)]
+        y_ticks = [(y, self.pixel((0, y), canvas.shape)[0])
+                   for y in range(step, math.ceil(self.width_m), step)]
+        grid_color = (125, 157, 186)
+        for _, row in x_ticks:
+            cv2.line(canvas, (0, row), (width - 1, row), grid_color)
+        for _, col in y_ticks:
+            cv2.line(canvas, (col, 0), (col, height - 1), grid_color)
+        cv2.rectangle(canvas, (0, 0), (width - 1, height - 1), (80, 109, 140), 2)
+
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        font_scale = 0.45
+
+        def label(text, col, row, align=0.0):
+            (text_width, text_height), baseline = cv2.getTextSize(text, font, font_scale, 1)
+            if text_width + 8 > width or text_height + baseline + 8 > height:
+                return
+            col = max(4, min(col - round(align * text_width), width - text_width - 4))
+            row = max(text_height + 4, min(row, height - baseline - 4))
+            cv2.putText(canvas, text, (col, row), font, font_scale, (45, 61, 82), 1, cv2.LINE_AA)
+
+        for x, row in x_ticks:
+            if row > 24:
+                label(f"{x:g}", width - 7, row + 4, align=1.0)
+        for y, col in y_ticks:
+            label(f"{y:g}", col, height - 8, align=0.5)
+        label("+X (m)", width - 7, 17, align=1.0)
+        label("+Y (m)", 7, height - 25)
+        label("(0, 0)", width - 7, height - 8, align=1.0)
 
 
 @dataclass(frozen=True)

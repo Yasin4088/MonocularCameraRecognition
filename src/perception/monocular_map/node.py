@@ -9,8 +9,8 @@ from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Image
 
 from .pipeline import (
-    DemoRegion, GroundProjector, VehicleDetector, draw_camera_detections, draw_markers,
-    locate_vehicles,
+    MAP_BACKGROUND_COLOR, DemoRegion, GroundProjector, VehicleDetector,
+    draw_camera_detections, draw_markers, locate_vehicles,
 )
 
 
@@ -42,7 +42,7 @@ class MonocularMapNode(Node):
             "region_height_m": 0.0,
             "intrinsics_file": "config/camera_params.yaml",
             "extrinsics_file": "",
-            "extrinsics_frame": "bottom_right",
+            "extrinsics_frame": "bottom_right_z_up",
             "enable_map_projection": False,
             "ground_z_m": 0.0,
             "car_input_size": 1280,
@@ -72,7 +72,7 @@ class MonocularMapNode(Node):
         elif self.region is not None:
             self.map_base = self.region.blank_map()
         else:
-            self.map_base = np.full((480, 640, 3), 32, dtype=np.uint8)
+            self.map_base = np.full((480, 640, 3), MAP_BACKGROUND_COLOR, dtype=np.uint8)
 
         self.projector = None
         self.projection_status = "Camera preview only (map projection disabled)"
@@ -82,10 +82,9 @@ class MonocularMapNode(Node):
                 if self.region is None or not extrinsics:
                     raise ValueError("Set region_width_m, region_height_m and extrinsics_file")
                 frame = param("extrinsics_frame")
-                if frame not in ("bottom_right", "bottom_left"):
-                    raise ValueError("extrinsics_frame must be bottom_right or bottom_left")
                 self.projector = GroundProjector.load(
                     param("intrinsics_file"), extrinsics, param("ground_z_m"),
+                    extrinsics_frame=frame,
                     legacy_region_width_m=self.region.width_m if frame == "bottom_left" else None,
                 )
             except (OSError, ValueError, cv2.error, SystemError) as error:
